@@ -140,6 +140,10 @@ namespace vMenuClient.menus
         // The character creator's Facial Expression row.
         private MenuListItem faceExpressionList;
 
+        // Load Outfit Code's New Character choice. Real choices are character keys (mp_ped_*) or
+        // null (every character of the body type), so this can't be mistaken for one.
+        private const string NewCharacterScope = "new character";
+
         // Saved Characters' top row and the outfits page it opens: the character you're playing.
         private readonly Menu playingOutfitsMenu = new(" ", "Outfits");
         private MenuItem playingOutfitsRow;
@@ -2432,9 +2436,23 @@ namespace vMenuClient.menus
             {
                 if (item == editPedBtn)
                 {
-                    currentCharacter = StorageManager.GetSavedMpCharacterData(selectedSavedCharacterManageName);
+                    var characterKey = "mp_ped_" + selectedSavedCharacterManageName;
+                    var saved = StorageManager.GetSavedMpCharacterData(selectedSavedCharacterManageName);
 
-                    await SpawnSavedPed(true);
+                    // Playing this character in other clothes (an outfit, a loaded outfit code): offer
+                    // to edit in those, so they can be tweaked and saved, instead of putting the saved
+                    // clothes back on.
+                    if (saved.Version >= 1 && IsWearingCharacter(characterKey) && WearsOtherClothes(saved)
+                        && await GetUserConfirmation("Edit Saved Character",
+                            $"You're wearing different clothes from **{selectedSavedCharacterManageName}**'s saved ones. Edit in what you're wearing now? Save Character then keeps them. Cancel edits in the saved clothes."))
+                    {
+                        currentCharacter = ReplacePedDataClothing(saved, keepUnresolved: true);
+                    }
+                    else
+                    {
+                        currentCharacter = saved;
+                        await SpawnSavedPed(true);
+                    }
 
                     MakeCreateCharacterMenu(male: currentCharacter.IsMale, editPed: true);
                 }
@@ -3304,16 +3322,22 @@ namespace vMenuClient.menus
                 : new List<string> { "Wear", "Update", "Rename", "Delete" };
 
             // Save Current Outfit and Load Outfit Code choose who an outfit is for, with left and
-            // right: the page's character (first), or every character of its body type.
-            void SetScopes(MenuListItem item, string what)
+            // right: the page's character (first), or every character of its body type. Load Outfit
+            // Code can also make a new character wearing the code (NewCharacterScope), as the old Load
+            // Shared Outfit did; that needs a character to copy.
+            void SetScopes(MenuListItem item, string what, bool newCharacter = false)
             {
-                var scopes = forKey == null ? new[] { (string)null } : new[] { forKey, null };
-                item.ListItems = scopes.Select(k => k == null ? Everyone() : Who(k)).ToList();
+                var scopes = forKey == null ? new[] { (string)null }
+                    : newCharacter ? new[] { forKey, null, NewCharacterScope }
+                    : new[] { forKey, null };
+                item.ListItems = scopes.Select(k => k == null ? Everyone() : k == NewCharacterScope ? "New Character" : Who(k)).ToList();
                 item.ItemData = scopes;
                 item.ListIndex = Math.Min(item.ListIndex, scopes.Length - 1);
                 item.Description = forKey == null
                     ? $"{what} Every {Body(forModel)} character you have can wear it."
-                    : $"{what} Choose who it's for, only {Who(forKey)} or all your {Body(forModel)} characters, then press Enter.";
+                    : newCharacter
+                        ? $"{what} Choose who it's for, only {Who(forKey)} or all your {Body(forModel)} characters, or New Character: a copy of {Who(forKey)} wearing it, saved in Saved Characters and put on straight away. Then press Enter."
+                        : $"{what} Choose who it's for, only {Who(forKey)} or all your {Body(forModel)} characters, then press Enter.";
             }
 
             void Rebuild()
@@ -3347,7 +3371,7 @@ namespace vMenuClient.menus
                 outfitsMenu.AddMenuItem(saveCurrent);
                 if (OutfitCodesEnabled)
                 {
-                    SetScopes(loadCode, "Loads an outfit code someone gave you and saves it as an outfit.");
+                    SetScopes(loadCode, "Loads an outfit code someone gave you and saves it as an outfit.", newCharacter: true);
                     outfitsMenu.AddMenuItem(loadCode);
                     outfitsMenu.AddMenuItem(shareCurrent);
                 }
@@ -3529,6 +3553,70 @@ namespace vMenuClient.menus
                 }
             }
 
+            // Load Outfit Code > New Character: a copy of this page's character wearing the code,
+            // saved in Saved Characters, and you're put straight into it to edit like any character.
+            async Task LoadCodeAsCharacter()
+            {
+                var baseKey = forKey;
+                if (baseKey == null || string.IsNullOrEmpty(GetResourceKvpString(baseKey)))
+                {
+                    Notify.Error("This character couldn't be loaded.");
+                    return;
+                }
+                // The dialog refuses a name another saved character has before it fetches anything.
+                var taken = KvpKeys("mp_ped_").Select(CharacterWardrobe.CharacterName).ToList();
+                var reply = Answer(await RequestOutfitCode(new JArray(taken).ToString(Formatting.None), forCharacter: true));
+                if (reply == null)
+                {
+                    Notify.Error("The outfit code couldn't be loaded. Try again in a moment.");
+                    return;
+                }
+                if ((bool?)reply["ok"] != true)
+                {
+                    if (!string.IsNullOrEmpty((string)reply["message"]))
+                    {
+                        Notify.Error((string)reply["message"]);
+                    }
+                    return;
+                }
+                var id = (long?)reply["id"] ?? 0;
+                var name = CharacterWardrobe.CleanName((string)reply["name"], out var error);
+                if (name == null)
+                {
+                    Notify.Error(error);
+                    return;
+                }
+                var newKey = "mp_ped_" + name;
+                if (!string.IsNullOrEmpty(GetResourceKvpString(newKey)))
+                {
+                    Notify.Error($"You already have a character called {name}.");
+                    return;
+                }
+                // Damaged codes and codes for the other body type are refused here, with the reason.
+                var outfit = ClothingService.OutfitFromCode((string)reply["code"], (long?)reply["created"] ?? 0, forModel, out error);
+                if (outfit == null)
+                {
+                    Notify.Error(error);
+                    return;
+                }
+                var json = ClothingSaves.CharacterWithOutfit(GetResourceKvpString(baseKey), newKey, outfit);
+                if (json == null)
+                {
+                    Notify.Error("The new character couldn't be made from this character.");
+                    return;
+                }
+                SetResourceKvp(newKey, json);
+                if (GetResourceKvpString(newKey) != json)
+                {
+                    Notify.Error("The new character couldn't be saved.");
+                    return;
+                }
+                UpdateSavedPedsMenu();
+                await SpawnThisCharacter(newKey, true);
+                Rebuild();
+                Notify.Success($"Outfit code #{id} saved as a new character, {name}, and you're playing it now. Edit Saved Character on its page changes its hair or clothes.");
+            }
+
             async Task Share(ClothingSave save, string what, bool wearing)
             {
                 if (save == null)
@@ -3585,6 +3673,10 @@ namespace vMenuClient.menus
                     if (item == saveCurrent)
                     {
                         await SaveCurrent(scopes[listIndex]);
+                    }
+                    else if (scopes[listIndex] == NewCharacterScope)
+                    {
+                        await LoadCodeAsCharacter();
                     }
                     else
                     {
@@ -4039,6 +4131,35 @@ namespace vMenuClient.menus
             playingOutfitsRow.Description = playing == null
                 ? $"The outfits all your characters of this body type share: change clothes, save what you're wearing{codes}. Spawn a saved character to see its own outfits here too."
                 : $"The outfits of {name}, the character you're playing, and the ones all your characters of this body type share: change clothes, save what you're wearing{codes}.";
+        }
+
+        /// <summary>
+        /// True when the player ped wears something other than this character's saved clothes and
+        /// props: the saved ones are resolved for the running game and compared piece by piece.
+        /// Pieces that can't be matched aren't compared. Head and hair aren't clothing.
+        /// </summary>
+        private static bool WearsOtherClothes(MultiplayerPedData saved)
+        {
+            var ped = Game.PlayerPed.Handle;
+            var save = ClothingService.FromCharacter(saved);
+            var resolution = ClothingService.Resolve(save, ClothingSaves.CharacterSlots(save), ped);
+            foreach (var piece in resolution.Pieces)
+            {
+                var index = piece.Slot.Index;
+                if (piece.Slot.Prop)
+                {
+                    var worn = GetPedPropIndex(ped, index);
+                    if (piece.Clear ? worn != -1 : worn != piece.Global || GetPedPropTextureIndex(ped, index) != piece.Texture)
+                    {
+                        return true;
+                    }
+                }
+                else if (GetPedDrawableVariation(ped, index) != piece.Global || GetPedTextureVariation(ped, index) != piece.Texture)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Spawns the saved character, unless the player already is it.</summary>

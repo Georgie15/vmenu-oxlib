@@ -93,7 +93,7 @@ static class Program
         Check(menu.Contains("Section(forKey, $\"{Who(forKey)}'s Outfits\"") && menu.Contains("Section(null, Everyone(),")
             && menu.IndexOf("Section(forKey,") < menu.IndexOf("Section(null,") && menu.Contains("GetSpacerMenuItem($\"↓ {title} ↓\", description)"),
             "the character's own outfits come first, then the shared ones");
-        Check(menu.Contains("var scopes = forKey == null ? new[] { (string)null } : new[] { forKey, null };") && menu.Contains("SetScopes(saveCurrent, \"Saves") && menu.Contains("SetScopes(loadCode, \"Loads"),
+        Check(menu.Contains("var scopes = forKey == null ? new[] { (string)null }") && menu.Contains(": new[] { forKey, null };") && menu.Contains("SetScopes(saveCurrent, \"Saves") && menu.Contains("SetScopes(loadCode, \"Loads"),
             "saving and loading a code choose who it's for: the page's character first, or the whole body type");
         Check(menu.Contains("Names(characterKey).Count < CharacterWardrobe.MaxEntries") && menu.Contains("if (!OnBody() || Full(characterKey))") && menu.Contains("if (Full(characterKey))"), "a character keeps its 50-outfit limit");
         Check(menu.Contains("CharacterWardrobe.CleanName(") && !menu.Contains("GetUserInput(\"Outfit name\", 30)"), "both kinds follow the same name rules");
@@ -118,14 +118,39 @@ static class Program
         Check(menu.Contains("await Share(ClothingSaves.Read(ClothingSaves.Kind.Outfit, CaptureCurrentOutfit().ToJson()), \"what you're wearing\", true);")
             && menu.Contains("await Share(ClothingSaves.Read(ClothingSaves.Kind.Outfit, json), name, false);"), "share what you're wearing, or any saved outfit");
         var common = Read("vMenu", "CommonFunctions.cs");
-        Check(common.Contains("await Exports[\"vMenu\"].requestOutfitCode(takenNamesJson)") && common.Contains("await Exports[\"vMenu\"].shareOutfitCode(codeJson)")
+        Check(common.Contains("await Exports[\"vMenu\"].requestOutfitCode(takenNamesJson, forCharacter)") && common.Contains("await Exports[\"vMenu\"].shareOutfitCode(codeJson)")
             && !common.Contains("loadSharedOutfit"), "the menu talks to client/outfitCodes.lua's exports");
         var lua = Read("build", "vMenu", "client", "outfitCodes.lua");
         foreach (var export in new[] { "requestOutfitCode", "shareOutfitCode" })
         {
-            var body = Regex.Match(lua, "exports\\(\"" + export + "\", function\\(\\w+\\)\\n(.*?)\\nend\\)", RegexOptions.Singleline).Groups[1].Value.Replace("\r", "");
+            var body = Regex.Match(lua.Replace("\r", ""), "exports\\(\"" + export + "\", function\\([\\w, ]+\\)\\n(.*?)\\nend\\)", RegexOptions.Singleline).Groups[1].Value;
             Check(body.TrimStart().StartsWith("Wait(0)"), export + " yields first, so vMenu can always await it");
         }
+
+        // Load Outfit Code > New Character: a copy of the page's character wearing the code, as the old
+        // Load Shared Outfit made, put on straight away.
+        Check(menu.Contains("SetScopes(loadCode, \"Loads an outfit code someone gave you and saves it as an outfit.\", newCharacter: true);")
+            && menu.Contains(": newCharacter ? new[] { forKey, null, NewCharacterScope }") && menu.Contains("else if (scopes[listIndex] == NewCharacterScope)")
+            && !menu.Contains("SetScopes(saveCurrent, \"Saves the clothes and props you're wearing under a name.\", newCharacter: true)"),
+            "Load Outfit Code (only) offers New Character, and only with a character to copy");
+        var asCharacter = Regex.Match(menu, @"async Task LoadCodeAsCharacter\(\).*?\n            \}\n", RegexOptions.Singleline).Value;
+        Check(asCharacter.Contains("KvpKeys(\"mp_ped_\").Select(CharacterWardrobe.CharacterName)") && asCharacter.Contains("RequestOutfitCode(new JArray(taken).ToString(Formatting.None), forCharacter: true)"),
+            "the dialog refuses a name another character has");
+        Check(asCharacter.Contains("ClothingService.OutfitFromCode((string)reply[\"code\"], (long?)reply[\"created\"] ?? 0, forModel, out error)")
+            && asCharacter.Contains("ClothingSaves.CharacterWithOutfit(GetResourceKvpString(baseKey), newKey, outfit)")
+            && asCharacter.IndexOf("if (!string.IsNullOrEmpty(GetResourceKvpString(newKey)))") < asCharacter.IndexOf("SetResourceKvp(newKey, json);")
+            && asCharacter.IndexOf("if (GetResourceKvpString(newKey) != json)") < asCharacter.IndexOf("await SpawnThisCharacter(newKey, true);"),
+            "the code is checked for this body, saved as a new character without overwriting one, then put on");
+
+        // Edit Saved Character, while playing the character in other clothes, can edit in those.
+        var edit = Regex.Match(mp, @"if \(item == editPedBtn\)\n                \{.*?\n                \}\n", RegexOptions.Singleline).Value;
+        Check(edit.Contains("IsWearingCharacter(characterKey) && WearsOtherClothes(saved)") && edit.Contains("await GetUserConfirmation(\"Edit Saved Character\"")
+            && edit.Contains("currentCharacter = ReplacePedDataClothing(saved, keepUnresolved: true);")
+            && edit.IndexOf("currentCharacter = saved;") < edit.IndexOf("await SpawnSavedPed(true);") && edit.Contains("MakeCreateCharacterMenu(male: currentCharacter.IsMale, editPed: true);"),
+            "it asks, keeps what you're wearing (recorded from the ped), or puts the saved clothes on as before");
+        var differs = Regex.Match(mp, @"private static bool WearsOtherClothes\(MultiplayerPedData saved\).*?\n        \}\n", RegexOptions.Singleline).Value;
+        Check(differs.Contains("ClothingService.Resolve(save, ClothingSaves.CharacterSlots(save), ped)") && differs.Contains("GetPedDrawableVariation(ped, index) != piece.Global")
+            && differs.Contains("piece.Clear ? worn != -1"), "other clothes: the saved ones, resolved for this game, compared piece by piece");
 
         // The character creator: no outfit-code buttons, and the expression row found by reference.
         Check(!mp.Contains("Load Shared Outfit") && !mp.Contains("Generate Outfit Code") && !mp.Contains("vMenu:Outfits:GenerateCode"), "the creator has no outfit-code buttons");

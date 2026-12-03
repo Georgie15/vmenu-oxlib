@@ -76,21 +76,34 @@ local function cleanName(text)
     return name
 end
 
----Load Outfit Code, on a character's outfits page. Asks for the code and a name, refuses a name the list it goes
----into already has, and fetches the code. vMenu's C# checks it and saves it as an outfit.
----@param takenNamesJson string JSON list of the outfit names already in that list
+---Load Outfit Code, on a character's outfits page. Asks for the code and a name, refuses a name already taken,
+---and fetches the code. vMenu's C# checks it and saves it as an outfit, or, with forCharacter (the New Character
+---choice), as a new character wearing it.
+---@param takenNamesJson string JSON list of the names already taken: the outfits in that list, or every saved character
+---@param forCharacter boolean the name is a new character's, which always gets spawned
 ---@return string JSON { ok = true, id, code, created, name, wear } or { ok = false, message } (no message: the dialog was closed)
-exports("requestOutfitCode", function(takenNamesJson)
+exports("requestOutfitCode", function(takenNamesJson, forCharacter)
     Wait(0) -- vMenu awaits this export, and only an export that yields gives it something to await
     if Cooldown then
         return json.encode({ ok = false, message = "Wait a few seconds before loading another outfit code." })
     end
 
-    local input = lib.inputDialog("Load Outfit Code", {
-        { type = 'number', label = 'Outfit Code', description = "The number you were given, without the #.", icon = 'hashtag', required = true, min = 1 },
-        { type = 'input', label = 'Outfit Name', description = "Leave it empty to name it after the code.", icon = 'tag', max = 30 },
-        { type = 'checkbox', label = 'Wear it now', checked = true },
-    })
+    local input
+    if forCharacter then
+        input = lib.inputDialog("Load Outfit Code as a New Character", {
+            { type = 'number', label = 'Outfit Code', description = "The number you were given, without the #.", icon = 'hashtag', required = true, min = 1 },
+            { type = 'input', label = 'Character Name', description = "The new character's name in Saved Characters.", icon = 'user', max = 30, required = true },
+        })
+        if input then
+            input[3] = true -- a new character is always put on
+        end
+    else
+        input = lib.inputDialog("Load Outfit Code", {
+            { type = 'number', label = 'Outfit Code', description = "The number you were given, without the #.", icon = 'hashtag', required = true, min = 1 },
+            { type = 'input', label = 'Outfit Name', description = "Leave it empty to name it after the code.", icon = 'tag', max = 30 },
+            { type = 'checkbox', label = 'Wear it now', checked = true },
+        })
+    end
     if not input then
         return json.encode({ ok = false })
     end
@@ -106,12 +119,17 @@ exports("requestOutfitCode", function(takenNamesJson)
         return json.encode({ ok = false, message = why })
     end
     if name == "" then
+        if forCharacter then
+            return json.encode({ ok = false, message = "Enter a name for the new character." })
+        end
         name = format("Code %d", id)
     end
     local read, taken = pcall(json.decode, takenNamesJson or "[]")
     for _, used in ipairs(read and type(taken) == "table" and taken or {}) do
         if used == name then
-            return json.encode({ ok = false, message = format("An outfit called %s is already saved there. Pick another name.", name) })
+            return json.encode({ ok = false, message = forCharacter
+                and format("You already have a character called %s. Pick another name.", name)
+                or format("An outfit called %s is already saved there. Pick another name.", name) })
         end
     end
 

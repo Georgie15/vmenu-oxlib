@@ -511,6 +511,53 @@ namespace vMenuClient
             return outfit;
         }
 
+        /// <summary>
+        /// A new MP character from an existing one wearing an outfit (Load Outfit Code > New
+        /// Character, the result the old Load Shared Outfit gave). Face, hair, tattoos, category and
+        /// everything else come from the existing character. Every clothing slot and prop the outfit
+        /// has replaces the character's, with its reference; slots the outfit doesn't have stay the
+        /// character's. The character's own layout stamp is kept: every slot the outfit sets carries a
+        /// reference, so its numbers are never read under that stamp. Null when the character can't
+        /// be read or is another body type.
+        /// </summary>
+        internal static string CharacterWithOutfit(string characterJson, string newKey, SavedOutfit outfit)
+        {
+            var root = Object(characterJson);
+            var character = Read(Kind.Character, root);
+            if (root == null || character == null || outfit == null || outfit.Model != character.Model)
+            {
+                return null;
+            }
+            var refs = character.Refs?.Clone() ?? new ClothingRefSet { Model = character.Model };
+            refs.Model = character.Model;
+
+            root["DrawableVariations"] ??= new JObject();
+            root["DrawableVariations"]["clothes"] ??= new JObject();
+            root["PropVariations"] ??= new JObject();
+            root["PropVariations"]["props"] ??= new JObject();
+            var clothes = (JObject)root["DrawableVariations"]["clothes"];
+            var props = (JObject)root["PropVariations"]["props"];
+            foreach (var slot in ClothingResolver.OutfitSlots)
+            {
+                var item = outfit.Refs?.Get(slot);
+                var numbers = slot.Prop ? outfit.Props : outfit.Clothes;
+                var hasNumbers = numbers.TryGetValue(slot.Index, out var pair) && pair != null && pair.Length == 2;
+                if (item == null && !hasNumbers)
+                {
+                    continue; // the outfit leaves this slot as the character has it
+                }
+                if (hasNumbers)
+                {
+                    (slot.Prop ? props : clothes)[slot.Index.ToString(CultureInfo.InvariantCulture)] = new JObject { ["Key"] = pair[0], ["Value"] = pair[1] };
+                }
+                refs.Set(slot, item?.Clone() ?? ClothingRef.Pending(pair[0], pair[1], "unmatched"));
+            }
+            WriteRefs(Kind.Character, root, refs, character.GlobalsLayout);
+            // The copied data carries the source character's SaveName; the new one has its own.
+            root["SaveName"] = newKey;
+            return root.ToString(Formatting.None);
+        }
+
         // ---- Review log -----------------------------------------------------------------------
 
         internal static string ReviewJson(IEnumerable<MigrationResult> results) =>

@@ -187,7 +187,7 @@ local function newClient(reply, created)
     _G.SetResourceKvp = function(k, v) c.kvps[k] = v end
     _G.Config = { OutfitSharing = { CommandEnabled = false }, Notify = function(_, msg, kind) c.notes[#c.notes + 1] = { msg = msg, kind = kind } end }
     _G.lib = {
-        inputDialog = function() c.dialogs = c.dialogs + 1; return c.dialog end,
+        inputDialog = function(title, fields) c.dialogs = c.dialogs + 1; c.dialogTitle = title; c.dialogFields = fields; return c.dialog end,
         callback = { await = function(name, _, payload)
             if name == 'vMenu:Outfits:Generate' then c.sent = payload; return c.generated or false, c.generateWhy end
             c.requests = c.requests + 1
@@ -276,6 +276,34 @@ for what, reply in pairs({ ['not JSON'] = '{', ['no clothes'] = '{"Props":{}}', 
     answer = request(c)
     check(answer.ok == false and answer.message:find('damaged', 1, true), 'a damaged outfit code is refused: ' .. what)
 end
+
+-- Load Outfit Code > New Character: the name is a new character's, and it is always put on.
+local function requestCharacter(client, taken)
+    local answer = client.exports.requestOutfitCode(json.encode(taken or {}), true)
+    check(type(answer) == 'string', 'requestOutfitCode answers JSON for a new character')
+    return json.decode(answer)
+end
+c = newClient(code, 9)
+c.dialog = { 1234, 'Marcus LSPD' }
+answer = requestCharacter(c, { 'Marcus' })
+check(answer.ok and answer.name == 'Marcus LSPD' and answer.wear == true and answer.code == code and answer.created == 9
+    and c.dialogTitle:find('New Character', 1, true) and #c.dialogFields == 2 and c.dialogFields[2].label == 'Character Name' and c.dialogFields[2].required == true,
+    'a new character: its name is asked for, and it is always put on')
+c = newClient(code)
+c.dialog = { 7, 'Marcus' }
+answer = requestCharacter(c, { 'Marcus', 'Other' })
+check(answer.ok == false and answer.message:find('character called Marcus', 1, true) and c.requests == 0, 'a name another character has is refused before anything is fetched')
+c = newClient(code)
+c.dialog = { 7, '  ' }
+answer = requestCharacter(c)
+check(answer.ok == false and answer.message:find('name', 1, true) and c.requests == 0, 'a new character needs a name')
+c = newClient(code)
+c.dialog = { 7, 'A~B' }
+check(requestCharacter(c).ok == false and c.requests == 0, 'character names follow the same rules')
+c = newClient(code)
+c.dialog = { 7, 'Work', true }
+request(c)
+check(c.dialogTitle == 'Load Outfit Code' and #c.dialogFields == 3, 'without it, the outfit dialog is unchanged')
 
 -- Share and Share What I'm Wearing (a character's outfits page).
 local payload = { v = 2, Model = 1885233650, Clothes = { ['11'] = { Item = 44, Texture = 2 } }, Props = {}, Refs = { v = 2, model = 1885233650, clothes = {}, props = {} } }

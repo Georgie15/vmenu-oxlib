@@ -553,7 +553,34 @@ static class Program
         var again = ClothingSaves.BuildCode(ClothingSaves.Read(ClothingSaves.Kind.Outfit, loaded.ToJson()), layouts, out _);
         Check(JToken.DeepEquals(again["Refs"]["clothes"], code["Refs"]["clothes"]) && JToken.DeepEquals(again["Clothes"], code["Clothes"])
             && ((JObject)code["Refs"]["props"]).Properties().All(p => JToken.DeepEquals(again["Refs"]["props"][p.Name], p.Value)), "a loaded code shares on unchanged");
-        Console.WriteLine("PASS: outfit codes (outfit to code, code to outfit, the direct load, old codes, model check)");
+
+        // Load Outfit Code > New Character: a copy of the character wearing the code.
+        var baseJson = ClothingSaves.Migrate("mp_ped_Main", CharacterJson(LegacyMale()), layouts).NewJson;
+        var baseRoot = JObject.Parse(baseJson);
+        var baseSave = ClothingSaves.Read(ClothingSaves.Kind.Character, baseJson);
+        var wearing = ClothingSaves.OutfitFromCode(ClothingSaves.ReadCode(oldCode.ToString(), Male, created, out _), layouts, out _);
+        var made = ClothingSaves.CharacterWithOutfit(baseJson, "mp_ped_Main LSPD", wearing);
+        var madeRoot = JObject.Parse(made);
+        Check((string)madeRoot["SaveName"] == "mp_ped_Main LSPD", "the new character has its own save name");
+        foreach (var field in new[] { "PedHeadBlendData", "FaceShapeFeatures", "PedAppearance", "PedTatttoos", "Category", "ModelHash", "ClothingLayout" })
+        {
+            Check(JToken.DeepEquals(madeRoot[field], baseRoot[field]), "the new character keeps the character's " + field);
+        }
+        var madeSave = ClothingSaves.Read(ClothingSaves.Kind.Character, made);
+        Check(madeSave.Refs.Get(C(11)) is { Collection: Dept, Drawable: 1 } && madeRoot["DrawableVariations"]["clothes"]["11"]["Key"].Value<int>() == 44
+            && madeSave.Refs.Get(P(0)) is { Collection: Dept } && madeSave.Refs.Get(P(6)).Empty,
+            "the code's pieces replace the character's, and props the code doesn't mention are taken off");
+        Check(madeSave.Refs.Get(C(4)).SameItem(baseSave.Refs.Get(C(4))) && JToken.DeepEquals(madeRoot["DrawableVariations"]["clothes"]["4"], baseRoot["DrawableVariations"]["clothes"]["4"])
+            && JToken.DeepEquals(madeRoot["DrawableVariations"]["clothes"]["2"], baseRoot["DrawableVariations"]["clothes"]["2"]),
+            "clothing the code doesn't have, and the hair entry, stay the character's");
+        r = ClothingResolver.Resolve(madeSave, ClothingSaves.CharacterSlots(madeSave), layouts, MaleRepacked());
+        Check(r.Issues.Count == 0 && Piece(r, C(11)).Texture == 0 && Piece(r, C(4)).Drawable == 1, "the new character resolves like any save");
+        Check(JObject.Parse(baseJson).ToString() == baseRoot.ToString() && ClothingSaves.CharacterWithOutfit(baseJson, "mp_ped_X", new SavedOutfit { Model = Female }) == null
+            && ClothingSaves.CharacterWithOutfit("{", "mp_ped_X", wearing) == null, "the source is untouched; another body type or an unreadable character makes nothing");
+        var pendingOutfit = ClothingSaves.OutfitFromCode(ClothingSaves.ReadCode(oldCode.ToString(), Male, created, out _), noBaseline, out _);
+        madeSave = ClothingSaves.Read(ClothingSaves.Kind.Character, ClothingSaves.CharacterWithOutfit(baseJson, "mp_ped_New", pendingOutfit));
+        Check(madeSave.Refs.Get(C(11)).IsPending && madeSave.Refs.Get(C(11)).Legacy.SequenceEqual(new[] { 44, 2 }), "without a baseline, the code's numbers are kept as they are");
+        Console.WriteLine("PASS: outfit codes (outfit to code, code to outfit, code to a new character, the direct load, old codes, model check)");
     }
 
     static void SavedOutfits()

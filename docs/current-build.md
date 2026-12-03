@@ -8,8 +8,8 @@ build rules are in [AGENTS.md](../AGENTS.md).
 
 | | |
 | --- | --- |
-| Latest change | November 25, 2026 — `build-2026-11-25-4`: Pearlescent is in Primary Colors too, a picked pearlescent survives paint changes, and the colour rows open on the vehicle's own colours (client DLL only, not checked in game). Before it: `build-2026-11-25-3`: the Mod Menu's upgrade lists leave out upgrades only GTA V Enhanced can fit, and the clothing lists in MP Ped Customization and Customize Ped step past pieces only GTA V Enhanced can wear (client DLL only, not checked in game). Before it: `build-2026-11-25-2`: copying works again through psrp_notify's copy box (Copy Coordinates, Copy Vehicle Hash, outfit code numbers), after FiveM's NUI update refused vMenu's copies. The first build (`build-2026-11-25`) failed in game: FiveM's Mono refused its copy method. That fix is not yet checked in game either. Before those: `build-2026-11-24-3` (release P, second build: outfits inside Saved Characters), `build-2026-11-24-2` (release P's first build) and `build-2026-11-24` (releases H to O, which the owner runs) |
-| `build/vMenu/vMenuClient.net.dll` | `0f512928075ca7ae30791f0d92349e9b8c5d8b8be56cbc3080b13cdcebb2bf12` |
+| Latest change | December 3, 2026 — `build-2026-12-03`: outfit codes as a new character (Load Outfit Code > New Character), and Edit Saved Character can keep what you're wearing. Not checked in game. Before it: `build-2026-11-25-4` (pearlescent that stays) |
+| `build/vMenu/vMenuClient.net.dll` | `6955f0360194ad825c6f6f79fe5fc1bafae8868d3517cd29a6d354191b694b3d` |
 | `build/vMenu/vMenuServer.net.dll` | `fd9433560d3e28fbf31c820eb8787bc6bc44179b5bf445c6dac682e7b8769a90` (built from this source) |
 | `build/vMenu/MenuAPI.dll` | `43442a16c92e22bbc37e9fe4db2470de2272bbd92ed760cc75b741888d05b722` |
 
@@ -20,6 +20,65 @@ the commit `build-YYYY-MM-DD`.
 
 This repository identifies the package. It does not establish which copy is
 installed on a server; hash the installed files before deploying.
+
+## December 3, 2026 — `build-2026-12-03`: outfit codes as a new character, and editing in what you're wearing (client DLL, `client/outfitCodes.lua`, `config/player-guide.json`)
+
+**Status: on `main`, tagged `build-2026-12-03`; not checked in game.** Client DLL
+`6955f0360194ad825c6f6f79fe5fc1bafae8868d3517cd29a6d354191b694b3d`. The
+server DLL, MenuAPI, the server Lua and the database are unchanged.
+
+Players asked for the old outfit code result back (Discord suggestions "Change
+the load outfit code back", 24 November, and "Old load shared outfit /
+generate outfit code", 1 December, with seven reactions and four +1s): the old
+Load Shared Outfit made a whole character from a code, which could then be
+opened in the editor to change the haircut or upper body. Since release P a
+code is an outfit, and Edit Saved Character put the character's saved clothes
+back on, so a loaded uniform couldn't be tweaked in the editor.
+
+- **Load Outfit Code > New Character.** [←] [→] on Load Outfit Code now has a
+  third choice after the character and "All Male/Female Characters". It asks
+  for the code and a character name (refusing one another character has
+  before fetching anything), makes a copy of the page's character wearing the
+  code (`ClothingSaves.CharacterWithOutfit`: face, hair, tattoos and category
+  from the character, every piece the code has with its reference, props it
+  doesn't mention taken off, the rest the character's), saves it as
+  `mp_ped_<name>` without overwriting one, and spawns it. It's then a normal
+  character: Edit Saved Character changes its hair or clothes. Only offered
+  with a saved character to copy; Save Current Outfit doesn't get it.
+- **Edit Saved Character keeps what you're wearing.** When you're playing that
+  character in clothes other than its saved ones (`WearsOtherClothes`: the
+  saved clothes resolved for the running game, compared piece by piece), it
+  asks "Edit in what you're wearing now?". Confirm records what the ped wears
+  into the character (`ReplacePedDataClothing`, keeping its unmatched pieces)
+  and opens the editor without respawning; Save Character then keeps it.
+  Cancel, or any other case, puts the saved clothes on as before.
+- `client/outfitCodes.lua`: `requestOutfitCode(takenNamesJson, forCharacter)`
+  shows "Load Outfit Code as a New Character" (code and a required Character
+  Name, no Wear checkbox) for the new choice.
+- The Player Guide's "How do I share an outfit or a car?" mentions New
+  Character. Its `version` is unchanged.
+
+Reviewed with `tools/ilcompare` against `build-2026-11-25-4`'s client DLL:
+`ClothingSaves.CharacterWithOutfit`, `MpPedCustomization.WearsOtherClothes`,
+`RequestOutfitCode(String, Boolean)` in `CommonFunctions`/`ExternalFunctions`,
+and the closures of `CreateOutfitsMenu` and the manage-character menu. The other
+`CreateOutfitsMenu` and `CreateDepartmentOutfitsMenu` entries are renumbered
+local functions.
+
+Tests: `tests/clothing-refs` (158 checks) builds a character from a code
+(kept fields, replaced and kept slots, layout stamp, no baseline, another body
+type); `tests/share-codes` runs the new dialog; `tests/saved-outfits` checks
+the New Character choice and the Edit prompt; `tests/character-wardrobe` and
+`tests/player-guide` follow. All tests in AGENTS.md pass.
+
+Deploy: hash the installed `vMenuClient.net.dll`; it must be `0f512928…`
+(`build-2026-11-25-4`). Copy `vMenuClient.net.dll`, `client/outfitCodes.lua`
+and `config/player-guide.json` together (the DLL calls the export with its new
+argument), then `restart vMenu`.
+
+Not checked in game: New Character (male and female, an old code and a v2 code,
+a taken name), spawning into it and editing it, and the Edit prompt after
+wearing an outfit (confirm and cancel, then Save Character).
 
 ## November 25, 2026 — `build-2026-11-25-4`: pearlescent that stays (client DLL)
 

@@ -133,6 +133,7 @@
       "requiresConvar": "vmenu_outfitcodes",
       "body": [
         "Open **Saved Characters**, then your outfits at the top. **Share What I'm Wearing** gives you a code for what you have on, or pick **Share** on a saved outfit. Your friend picks **Load Outfit Code** in the same place and types the code in.",
+        "Choose **New Character** on Load Outfit Code with [←] [→] to get it as a character of its own, ready to edit.",
         "Cars work the same way: **Generate Vehicle Code** on a saved car, and **Load Vehicle Code** in Saved Vehicles."
       ]
     },

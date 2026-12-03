@@ -58,9 +58,9 @@ namespace vMenuClient
         }
         // Outfit codes for a character's outfits page (client/outfitCodes.lua). Both answer with
         // JSON; null when the Lua side failed.
-        public async Task<string> RequestOutfitCode(string takenNamesJson)
+        public async Task<string> RequestOutfitCode(string takenNamesJson, bool forCharacter)
         {
-            try { return await Exports["vMenu"].requestOutfitCode(takenNamesJson); }
+            try { return await Exports["vMenu"].requestOutfitCode(takenNamesJson, forCharacter); }
             catch (Exception e) { Debug.WriteLine($"[vMenu] requestOutfitCode failed: {e.Message}"); return null; }
         }
         public async Task<string> ShareOutfitCode(string codeJson)
@@ -2033,9 +2033,10 @@ namespace vMenuClient
         {
             return External.CanDoInteraction(type);
         }
-        public static async Task<string> RequestOutfitCode(string takenNamesJson)
+        /// <summary>Load Outfit Code's dialog and fetch. <paramref name="forCharacter"/>: the New Character choice.</summary>
+        public static async Task<string> RequestOutfitCode(string takenNamesJson, bool forCharacter = false)
         {
-            return await External.RequestOutfitCode(takenNamesJson);
+            return await External.RequestOutfitCode(takenNamesJson, forCharacter);
         }
         public static async Task<string> ShareOutfitCode(string codeJson)
         {
