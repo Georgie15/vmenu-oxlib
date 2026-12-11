@@ -401,6 +401,12 @@ namespace vMenuClient
                 vMenuShared.PermissionsManager.SetPermissions(permissionsList);
                 // Loops resting with every option off check again with the new permissions.
                 IdleRest.WakeAll();
+                // The noclip key needs NoClip to switch noclip off too: someone who loses it mid-flight
+                // (a role refresh, or PSRP War Overseer Mode ending) is taken out of noclip here.
+                if (!IsAllowed(Permission.NoClip) && NoClip.ForceOff())
+                {
+                    Notify.Info("Noclip was turned off because you no longer have permission to use it.");
+                }
 
                 VehicleSpawner.allowedCategories = new List<bool>()
                 {

@@ -94,6 +94,19 @@ dutyAllows = function()
     return getClockinExport("IsClockedIn")
 end
 
+-- PSRP_Framework War Overseer Mode: while an overseer referees a war dimension
+-- the server sets psrpWarOverseer to that dimension and lends vMenu.NoClip for
+-- that time only. This is just the client half; the ace is the real lock.
+local function warOverseerAllows()
+    local state = LocalPlayer.state
+    local overseen = tonumber(state.psrpWarOverseer) or 0
+    return overseen > 0 and overseen == (tonumber(state.psrpWarDimension) or 0)
+end
+
+local function noclipAllows()
+    return dutyAllows() or warOverseerAllows()
+end
+
 -- PSRP_Framework purge mode (GlobalState.purgeActive): staff without the
 -- clock-in bypass are dropped out of noclip. Outside the purge leaving noclip
 -- stays their own choice (see canDoInteraction). The toggle goes through
@@ -110,7 +123,8 @@ local function dropNoclipForPurge()
     noclipDropQueued = true
     CreateThread(function()
         Wait(0)
-        if noclipActive and GlobalState.purgeActive == true and not dutyAllows() then
+        -- War overseers fly inside a war dimension, away from the purge.
+        if noclipActive and GlobalState.purgeActive == true and not noclipAllows() then
             ExecuteCommand(("vMenu:%s:NoClip"):format(GetConvar("vmenu_keymapping_id", "Default")))
             Config.Notify("vMenu", "Noclip was turned off because the purge has started.", "error", 6500)
         end
@@ -118,6 +132,39 @@ local function dropNoclipForPurge()
         noclipDropQueued = false
     end)
 end
+
+-- War Overseer Mode ended: noclip was only lent for the war dimension, so
+-- anyone not otherwise allowed it leaves noclip now, before the server sends
+-- them back to the city. (The server also removes vMenu.NoClip, which makes
+-- vMenu itself switch noclip off if this toggle comes too late.)
+local function dropNoclipForWarEnd()
+    if noclipDropQueued or not noclipActive then
+        return
+    end
+
+    noclipDropQueued = true
+    CreateThread(function()
+        Wait(0)
+        if noclipActive and not noclipAllows() then
+            ExecuteCommand(("vMenu:%s:NoClip"):format(GetConvar("vmenu_keymapping_id", "Default")))
+            Config.Notify("vMenu", "Noclip was turned off because War Overseer Mode ended.", "inform", 6500)
+        end
+        Wait(500)
+        noclipDropQueued = false
+    end)
+end
+
+AddStateBagChangeHandler("psrpWarOverseer", nil, function(bagName)
+    if bagName ~= ("player:%s"):format(GetPlayerServerId(PlayerId())) then
+        return
+    end
+    -- The handler runs before the state bag holds the new value.
+    SetTimeout(0, function()
+        if not warOverseerAllows() then
+            dropNoclipForWarEnd()
+        end
+    end)
+end)
 
 enforceOffIfDisallowed = function()
     if dutyAllows() then
@@ -438,7 +485,11 @@ exports("canDoInteraction", function(action)
         return true
     end
 
-    if action == "noclip" or action == "playernames" or action == "playerblips" then
+    if action == "noclip" then
+        return noclipAllows()
+    end
+
+    if action == "playernames" or action == "playerblips" then
         return dutyAllows()
     end
 

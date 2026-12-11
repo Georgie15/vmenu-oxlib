@@ -51,6 +51,27 @@ namespace vMenuClient
                 return;
             }
 
+            ApplyNoclipActive(active);
+        }
+
+        /// <summary>
+        /// Switches noclip off without asking canDoInteraction or the NoClip permission. The toggle key
+        /// needs the permission to switch noclip off as well as on, so a player who loses it mid-flight
+        /// (a role refresh, or PSRP War Overseer Mode ending) would otherwise be stuck invisible with no
+        /// collision. See <see cref="MainMenu.SetPermissions"/>.
+        /// </summary>
+        internal static bool ForceOff()
+        {
+            if (!NoclipActive)
+            {
+                return false;
+            }
+            ApplyNoclipActive(false);
+            return true;
+        }
+
+        private static void ApplyNoclipActive(bool active)
+        {
             NoclipActive = active;
             // Replicated statebag so server-side integrity monitoring (psrp_telemetry)
             // can suppress movement detections during a permitted noclip session.

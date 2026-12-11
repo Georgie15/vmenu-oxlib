@@ -8,8 +8,8 @@ build rules are in [AGENTS.md](../AGENTS.md).
 
 | | |
 | --- | --- |
-| Latest change | December 3, 2026 — `build-2026-12-03`: outfit codes as a new character (Load Outfit Code > New Character), and Edit Saved Character can keep what you're wearing. Not checked in game. Before it: `build-2026-11-25-4` (pearlescent that stays) |
-| `build/vMenu/vMenuClient.net.dll` | `6955f0360194ad825c6f6f79fe5fc1bafae8868d3517cd29a6d354191b694b3d` |
+| Latest change | December 10, 2026 — `build-2026-12-10`: noclip for PSRP War Overseer Mode, and noclip ends when its permission goes. Not checked in game. Before it: `build-2026-12-03` (outfit codes as a new character) |
+| `build/vMenu/vMenuClient.net.dll` | `1a6b87df65d203e7c6d5718220dcc3f2e4d54cfe0cd8747da5a3920f82bb7114` |
 | `build/vMenu/vMenuServer.net.dll` | `fd9433560d3e28fbf31c820eb8787bc6bc44179b5bf445c6dac682e7b8769a90` (built from this source) |
 | `build/vMenu/MenuAPI.dll` | `43442a16c92e22bbc37e9fe4db2470de2272bbd92ed760cc75b741888d05b722` |
 
@@ -20,6 +20,63 @@ the commit `build-YYYY-MM-DD`.
 
 This repository identifies the package. It does not establish which copy is
 installed on a server; hash the installed files before deploying.
+
+## December 10, 2026 — `build-2026-12-10`: noclip for War Overseer Mode, and noclip ends when its permission goes (client DLL, `client/integrations.lua`)
+
+**Status: on `main`, tagged `build-2026-12-10`; not checked in game.** Client DLL
+`1a6b87df65d203e7c6d5718220dcc3f2e4d54cfe0cd8747da5a3920f82bb7114`. The
+server DLL, MenuAPI, the server Lua and the database are unchanged.
+
+PSRP_Framework's War Overseer Mode (PSRP-Development `docs/pvp-lobby-war.md`)
+lends vMenu's noclip to a War Overseer only while they referee inside a war
+dimension. War dimensions are their own routing buckets, and leaving one always
+returns the player to where they entered, so the noclip never reaches the city.
+
+- **Overseer noclip gate.** `canDoInteraction("noclip")` in
+  `client/integrations.lua` also allows noclip when the `psrpWarOverseer` state
+  bag (set by PSRP_Framework's server) names the dimension in
+  `psrpWarDimension`. That is only the client half: PSRP's `server.cfg` gives
+  `vMenu.NoClip` to `group.waroverseer_live`, PSRP_Framework adds
+  `player.<id>` to that group only while the mode is on and then asks vMenu to
+  send the player's permissions again (`vMenu:RequestPermissions`). Player
+  names and blips still need clock-in.
+- **Mode ends: noclip is dropped.** When `psrpWarOverseer` clears, a player not
+  otherwise allowed noclip (not clocked in) leaves it through the noclip
+  key-mapping command, with a notice. PSRP_Framework waits for
+  `vmenu_noclip_active` to clear before sending the player back to the city.
+  The purge drop no longer drops an overseer flying in a war dimension.
+- **Noclip ends when its permission goes.** The noclip key needs NoClip to
+  switch noclip off as well as on, so anyone who lost the permission
+  mid-flight (a role refresh, or the mode ending) was stuck invisible with no
+  collision. `MainMenu.SetPermissions` now calls `NoClip.ForceOff()`, which
+  skips `canDoInteraction` and the permission, when NoClip is no longer
+  allowed, with a notice. Switching on still goes through `SetNoclipActive`'s
+  gate.
+
+Reviewed with `tools/ilcompare` against `build-2026-12-03`'s client DLL:
+`NoClip.SetNoclipActive` (now calls `ApplyNoclipActive`), the new
+`NoClip.ApplyNoclipActive` and `NoClip.ForceOff`, and the state machine of
+`MainMenu.SetPermissions`. Nothing else differs.
+
+Tests: `tests/war-overseer-noclip` (14 checks) runs `integrations.lua`: the
+gate opens in the overseer's own dimension only, never in the city, and not for
+names or blips; ending the mode drops noclip once; clocked-in staff keep
+theirs; the purge leaves overseers alone. It fails on the previous
+`integrations.lua`. `tests/noclip-permission-loss` checks the C# wiring. All
+tests in AGENTS.md pass.
+
+Deploy: hash the installed `vMenuClient.net.dll`; it must be `6955f036…`
+(`build-2026-12-03`). Copy `vMenuClient.net.dll` and `client/integrations.lua`
+together, at the same time as PSRP-Development's `PSRP_Framework` folder and
+its `server.cfg` lines for `group.waroverseer_live`, then restart vMenu and
+PSRP_Framework. On its own this build changes nothing except for a player who
+loses NoClip mid-flight: nothing sets `psrpWarOverseer` without the new
+PSRP_Framework.
+
+Not checked in game: an overseer flying with F2 in a war dimension, the drop
+when the mode ends or they leave the dimension, the forced stop after a role
+refresh, and FiniAC's reaction (whether it re-reads `finiac.noclip` while
+playing or only when a player joins).
 
 ## December 3, 2026 — `build-2026-12-03`: outfit codes as a new character, and editing in what you're wearing (client DLL, `client/outfitCodes.lua`, `config/player-guide.json`)
 
