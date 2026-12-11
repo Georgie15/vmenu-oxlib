@@ -8,8 +8,8 @@ build rules are in [AGENTS.md](../AGENTS.md).
 
 | | |
 | --- | --- |
-| Latest change | December 10, 2026 — `build-2026-12-10`: noclip for PSRP War Overseer Mode, and noclip ends when its permission goes. Not checked in game. Before it: `build-2026-12-03` (outfit codes as a new character) |
-| `build/vMenu/vMenuClient.net.dll` | `1a6b87df65d203e7c6d5718220dcc3f2e4d54cfe0cd8747da5a3920f82bb7114` |
+| Latest change | December 10, 2026 — `build-2026-12-10-2`: outfit codes on MP Ped Customization: Load Outfit Code always makes a new character, and Share What I'm Wearing sits next to it. Not checked in game. Before it: `build-2026-12-10` (noclip for War Overseer Mode) |
+| `build/vMenu/vMenuClient.net.dll` | `cd2a256866ae15530616ba2ba53be2ab323f702be1c578e7923422dbe031d78c` |
 | `build/vMenu/vMenuServer.net.dll` | `fd9433560d3e28fbf31c820eb8787bc6bc44179b5bf445c6dac682e7b8769a90` (built from this source) |
 | `build/vMenu/MenuAPI.dll` | `43442a16c92e22bbc37e9fe4db2470de2272bbd92ed760cc75b741888d05b722` |
 
@@ -20,6 +20,65 @@ the commit `build-YYYY-MM-DD`.
 
 This repository identifies the package. It does not establish which copy is
 installed on a server; hash the installed files before deploying.
+
+## December 10, 2026 — `build-2026-12-10-2`: outfit codes on MP Ped Customization, always a new character (client DLL, `client/outfitCodes.lua`, `config/player-guide.json`)
+
+**Status: on `main`, tagged `build-2026-12-10-2`; not checked in game.** Client DLL
+`cd2a256866ae15530616ba2ba53be2ab323f702be1c578e7923422dbe031d78c`. The
+server DLL, MenuAPI, the server Lua and the database are unchanged.
+
+Players still couldn't find how to load a uniform code (Discord, "Make it so
+you can load uniform codes the old way", 5 December, and replies saying New
+Character wasn't there). It was five levels deep (MP Ped Customization > Saved
+Characters > your outfits > Load Outfit Code) and New Character was the third
+[←] [→] choice on that row. The owner asked for one obvious place where a code
+always becomes a new ped.
+
+- **MP Ped Customization** now has, under Create Male / Female Character:
+  - **Load Outfit Code**: asks for the code and a character name (refusing one
+    another character has before fetching anything), and makes a new character
+    wearing it: a copy of the character you're playing (face, hair, tattoos,
+    category) with the code's clothes (`ClothingSaves.CharacterWithOutfit`,
+    unchanged), saved without overwriting one, and spawned. The character to
+    copy is the one you're playing, or else the last one vMenu put on you if
+    it's the body you have now (`CodeBaseCharacter`); with neither, it says to
+    spawn one from Saved Characters first. There is no choice to make.
+  - **Share What I'm Wearing**, moved here from the outfits page.
+  - Both only while `vmenu_outfitcodes` is on, as before.
+- **The outfits page** (Saved Characters, top row and each character's
+  Outfits) loses Load Outfit Code and Share What I'm Wearing. Save Current
+  Outfit and the outfits list (Wear, Update, Share, Rename, Delete) stay.
+  Loading a code as an outfit is gone; a code is always a character now.
+- `ShareOutfit`, `LuaAnswer` and `BodyName` are class methods (were local to
+  `CreateOutfitsMenu`); `NewCharacterScope` is gone.
+- `client/outfitCodes.lua`: `requestOutfitCode(takenNamesJson)` has one dialog,
+  "Load Outfit Code" with Outfit Code and a required Character Name.
+- The Player Guide's "How do I share an outfit or a car?" lights up Load
+  Outfit Code and Share What I'm Wearing on MP Ped Customization. Its
+  `version` is unchanged.
+- Edit Saved Character keeping what you're wearing (`build-2026-12-03`) is
+  unchanged.
+
+Reviewed with `tools/ilcompare` against `build-2026-12-10`'s client DLL:
+`LoadOutfitCodeAsCharacter`, `CodeBaseCharacter`, `ShareOutfit`, `LuaAnswer`,
+`BodyName`, `RequestOutfitCode(String)`, `CreateMenu`, `CreateOutfitsMenu`,
+`CreateSavedPedsMenu`, `RefreshPlayingOutfitsRow`. `ClearMpCharacterReferences`
+and `RenameMpCharacterReferences` differ only in the compiler's cached-delegate
+field numbers.
+
+Tests: `tests/saved-outfits` checks the two rows on MP Ped Customization, the
+new-character load and its base, and that the outfits page has no code rows;
+`tests/share-codes` runs the single dialog; `tests/character-wardrobe` and
+`tests/player-guide` follow. All tests in AGENTS.md pass.
+
+Deploy: hash the installed `vMenuClient.net.dll`; it must be `1a6b87df…`
+(`build-2026-12-10`). Copy `vMenuClient.net.dll`, `client/outfitCodes.lua` and
+`config/player-guide.json` together (the DLL and the export changed together),
+then `restart vMenu`.
+
+Not checked in game: Load Outfit Code from MP Ped Customization while playing
+a saved character (male and female, an old and a v2 code, a taken name),
+without one, and Share What I'm Wearing from there.
 
 ## December 10, 2026 — `build-2026-12-10`: noclip for War Overseer Mode, and noclip ends when its permission goes (client DLL, `client/integrations.lua`)
 

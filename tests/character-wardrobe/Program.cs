@@ -299,8 +299,8 @@ static class Program
         Check(wardrobe.Contains("ApplyHairMakeupStyle(style, out var problem)") && wardrobe.Contains("CaptureHairMakeupStyle(character)") && wardrobe.Contains("await EnsureWearingCharacter(characterKey)"), "styles are captured and applied, as that character");
         Check(wardrobe.Contains("GetUserConfirmation(\"Delete Style\"") && wardrobe.Contains("GetUserConfirmation(\"Update Style\""), "delete and update ask first");
         Check(Regex.Matches(wardrobe, @"SetResourceKvp\(").Count == 3 && !wardrobe.Contains("SetResourceKvp(characterKey") && !wardrobe.Contains("SetResourceKvp(\"mp_ped_")
-            && Regex.Matches(outfits, @"SetResourceKvp\(").Count == 2 && outfits.Contains("SetResourceKvp(entry.Key, json);") && outfits.Contains("SetResourceKvp(newKey, json);"),
-            "entries are written to their own keys, never into the character's (a new character from a code gets its own)");
+            && Regex.Matches(outfits, @"SetResourceKvp\(").Count == 1 && outfits.Contains("SetResourceKvp(entry.Key, json);"),
+            "entries are written to their own keys, never into the character's");
         var rename = Member(mp, @"^        private void RenameMpCharacterReferences\(string oldPedKey, string newPedKey\).*?^        }$");
         Check(rename.Contains("CharacterWardrobe.Transfer(oldPedKey, newPedKey, keepSource: false,"), "renaming a character carries its outfits and styles");
         var clear = Member(mp, @"^        private void ClearMpCharacterReferences\(string pedKey\).*?^        }$");

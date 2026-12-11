@@ -1,5 +1,5 @@
--- Outfit codes. A character's outfits page (vMenu's C#, MpPedCustomization.CreateOutfitsMenu) loads
--- a code as an outfit and makes codes from outfits; the exports below do its server side
+-- Outfit codes. MP Ped Customization (vMenu's C#) loads a code as a new character and makes codes from
+-- outfits and from what you wear; the exports below do the server side
 -- (server/oufitCodes.lua). exports.vMenu:loadOutfitFromCode(id) puts a code straight on, for other
 -- resources and /loadoutfitfromcode (config_client.lua).
 
@@ -76,34 +76,21 @@ local function cleanName(text)
     return name
 end
 
----Load Outfit Code, on a character's outfits page. Asks for the code and a name, refuses a name already taken,
----and fetches the code. vMenu's C# checks it and saves it as an outfit, or, with forCharacter (the New Character
----choice), as a new character wearing it.
----@param takenNamesJson string JSON list of the names already taken: the outfits in that list, or every saved character
----@param forCharacter boolean the name is a new character's, which always gets spawned
----@return string JSON { ok = true, id, code, created, name, wear } or { ok = false, message } (no message: the dialog was closed)
-exports("requestOutfitCode", function(takenNamesJson, forCharacter)
+---MP Ped Customization > Load Outfit Code. Asks for the code and a name for the new character it becomes, refuses
+---a name another character has, and fetches the code. vMenu's C# checks it and makes the new character (a copy
+---of the one you're playing wearing the code), then puts you in it.
+---@param takenNamesJson string JSON list of every saved character's name
+---@return string JSON { ok = true, id, code, created, name } or { ok = false, message } (no message: the dialog was closed)
+exports("requestOutfitCode", function(takenNamesJson)
     Wait(0) -- vMenu awaits this export, and only an export that yields gives it something to await
     if Cooldown then
         return json.encode({ ok = false, message = "Wait a few seconds before loading another outfit code." })
     end
 
-    local input
-    if forCharacter then
-        input = lib.inputDialog("Load Outfit Code as a New Character", {
-            { type = 'number', label = 'Outfit Code', description = "The number you were given, without the #.", icon = 'hashtag', required = true, min = 1 },
-            { type = 'input', label = 'Character Name', description = "The new character's name in Saved Characters.", icon = 'user', max = 30, required = true },
-        })
-        if input then
-            input[3] = true -- a new character is always put on
-        end
-    else
-        input = lib.inputDialog("Load Outfit Code", {
-            { type = 'number', label = 'Outfit Code', description = "The number you were given, without the #.", icon = 'hashtag', required = true, min = 1 },
-            { type = 'input', label = 'Outfit Name', description = "Leave it empty to name it after the code.", icon = 'tag', max = 30 },
-            { type = 'checkbox', label = 'Wear it now', checked = true },
-        })
-    end
+    local input = lib.inputDialog("Load Outfit Code", {
+        { type = 'number', label = 'Outfit Code', description = "The number you were given, without the #.", icon = 'hashtag', required = true, min = 1 },
+        { type = 'input', label = 'Character Name', description = "You get a new character wearing it, with this name.", icon = 'user', max = 30, required = true },
+    })
     if not input then
         return json.encode({ ok = false })
     end
@@ -119,17 +106,12 @@ exports("requestOutfitCode", function(takenNamesJson, forCharacter)
         return json.encode({ ok = false, message = why })
     end
     if name == "" then
-        if forCharacter then
-            return json.encode({ ok = false, message = "Enter a name for the new character." })
-        end
-        name = format("Code %d", id)
+        return json.encode({ ok = false, message = "Enter a name for the new character." })
     end
     local read, taken = pcall(json.decode, takenNamesJson or "[]")
     for _, used in ipairs(read and type(taken) == "table" and taken or {}) do
         if used == name then
-            return json.encode({ ok = false, message = forCharacter
-                and format("You already have a character called %s. Pick another name.", name)
-                or format("An outfit called %s is already saved there. Pick another name.", name) })
+            return json.encode({ ok = false, message = format("You already have a character called %s. Pick another name.", name) })
         end
     end
 
@@ -137,10 +119,10 @@ exports("requestOutfitCode", function(takenNamesJson, forCharacter)
     if not code then
         return json.encode({ ok = false, message = created })
     end
-    return json.encode({ ok = true, id = id, code = code, created = created, name = name, wear = input[3] == true })
+    return json.encode({ ok = true, id = id, code = code, created = created, name = name })
 end)
 
----Share and Share What I'm Wearing, on a character's outfits page. Stores the code vMenu built and returns its
+---Share on an outfit, and MP Ped Customization > Share What I'm Wearing. Stores the code vMenu built and returns its
 ---number; vMenu then copies it through psrp_notify's copy box (CopyToClipboard), with the menu paused.
 ---@param codeJson string the code vMenu built (ClothingSaves.BuildCode)
 ---@return string JSON { ok = true, id } or { ok = false, message }
@@ -170,7 +152,7 @@ exports("shareOutfitCode", function(codeJson)
 end)
 
 ---Puts an outfit code straight on the player, without saving it. For other resources and
----/loadoutfitfromcode; players load codes on a character's outfits page (Saved Characters).
+---/loadoutfitfromcode; players load codes with MP Ped Customization > Load Outfit Code.
 ---@param outfitCode number
 ---@return boolean
 exports("loadOutfitFromCode", function(outfitCode)

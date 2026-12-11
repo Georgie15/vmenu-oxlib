@@ -129,11 +129,11 @@
     {
       "question": "How do I share an outfit or a car?",
       "menu": "mpPed",
-      "highlight": ["Saved Characters"],
+      "highlight": ["Load Outfit Code", "Share What I'm Wearing"],
       "requiresConvar": "vmenu_outfitcodes",
       "body": [
-        "Open **Saved Characters**, then your outfits at the top. **Share What I'm Wearing** gives you a code for what you have on, or pick **Share** on a saved outfit. Your friend picks **Load Outfit Code** in the same place and types the code in.",
-        "Choose **New Character** on Load Outfit Code with [←] [→] to get it as a character of its own, ready to edit.",
+        "**Share What I'm Wearing** gives you a code for what you have on. You can also pick **Share** on one of your saved outfits.",
+        "Your friend picks **Load Outfit Code** on this page, types the code and a name, and gets a new character wearing it.",
         "Cars work the same way: **Generate Vehicle Code** on a saved car, and **Load Vehicle Code** in Saved Vehicles."
       ]
     },

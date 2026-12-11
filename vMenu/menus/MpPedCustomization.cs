@@ -140,10 +140,6 @@ namespace vMenuClient.menus
         // The character creator's Facial Expression row.
         private MenuListItem faceExpressionList;
 
-        // Load Outfit Code's New Character choice. Real choices are character keys (mp_ped_*) or
-        // null (every character of the body type), so this can't be mistaken for one.
-        private const string NewCharacterScope = "new character";
-
         // Saved Characters' top row and the outfits page it opens: the character you're playing.
         private readonly Menu playingOutfitsMenu = new(" ", "Outfits");
         private MenuItem playingOutfitsRow;
@@ -892,14 +888,15 @@ namespace vMenuClient.menus
             // Create the menu.
             menu = new Menu(" ", "MP Ped Customization");
 
-            // Outfits live here too: the character you're playing's at the top, and each character's
-            // on its page (CreateOutfitsMenu). There is no separate outfits row here.
-            var savedCharacters = new MenuItem("Saved Characters", OutfitCodesEnabled
-                ? "Your saved characters and their outfits: spawn or edit a character, change clothes, and load or share outfit codes."
-                : "Your saved characters and their outfits: spawn or edit a character, and change clothes.")
+            // Outfits live in Saved Characters: the character you're playing's at the top, and each
+            // character's on its page (CreateOutfitsMenu). Outfit codes are right here: a code always
+            // becomes a new character (LoadOutfitCodeAsCharacter), as loading a code in the editor once did.
+            var savedCharacters = new MenuItem("Saved Characters", "Your saved characters and their outfits: spawn or edit a character, and change clothes.")
             {
                 Label = "→→→"
             };
+            var loadOutfitCode = new MenuItem("Load Outfit Code", "Type an outfit code someone gave you and a name: you get a new character wearing it, a copy of the character you're playing (same face, hair and tattoos), and you're put straight into it. Edit it like any character in Saved Characters.");
+            var shareWearing = new MenuItem("Share What I'm Wearing", "Makes an outfit code for the clothes and props you have on now and copies it. Anyone with a character of this body type can load it with Load Outfit Code.");
 
             MenuController.AddMenu(createCharacterMenu);
             MenuController.AddMenu(savedCharactersMenu);
@@ -917,6 +914,11 @@ namespace vMenuClient.menus
             MenuController.BindMenuItem(menu, createCharacterMenu, createMaleBtn);
             menu.AddMenuItem(createFemaleBtn);
             MenuController.BindMenuItem(menu, createCharacterMenu, createFemaleBtn);
+            if (OutfitCodesEnabled)
+            {
+                menu.AddMenuItem(loadOutfitCode);
+                menu.AddMenuItem(shareWearing);
+            }
             menu.AddMenuItem(savedCharacters);
             MenuController.BindMenuItem(menu, savedCharactersMenu, savedCharacters);
 
@@ -1998,7 +2000,166 @@ namespace vMenuClient.menus
                 {
                     UpdateSavedPedsMenu();
                 }
+                else if (item == loadOutfitCode)
+                {
+                    await LoadOutfitCodeAsCharacter();
+                }
+                else if (item == shareWearing)
+                {
+                    if (!IsCurrentPedMpFreemode())
+                    {
+                        Notify.Error("Outfit codes are only for MP characters.");
+                        return;
+                    }
+                    await ShareOutfit(ClothingSaves.Read(ClothingSaves.Kind.Outfit, CaptureCurrentOutfit().ToJson()), "what you're wearing", true);
+                }
             };
+        }
+
+        // ---- Outfit codes (MP Ped Customization: Load Outfit Code, Share What I'm Wearing; Share on
+        // an outfit). client/outfitCodes.lua talks to the server; these build and read the codes.
+
+        private static string BodyName(uint model) => model == (uint)GetHashKey("mp_f_freemode_01") ? "female" : "male";
+
+        /// <summary>A reply of client/outfitCodes.lua's exports, or null when there is none.</summary>
+        private static JObject LuaAnswer(string json)
+        {
+            try
+            {
+                return string.IsNullOrEmpty(json) ? null : JObject.Parse(json);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The saved character a code's new character is copied from: the one you're playing, or the
+        /// last one vMenu put on you if that's the body you have now. Null when there's none.
+        /// </summary>
+        private string CodeBaseCharacter()
+        {
+            var playing = PlayingCharacterKey();
+            if (playing != null)
+            {
+                return playing;
+            }
+            var last = NormalizeMpCharacterKey(GetResourceKvpString("vmenu_last_character"));
+            if (string.IsNullOrEmpty(last) || !IsCurrentPedMpFreemode())
+            {
+                return null;
+            }
+            var character = StorageManager.GetSavedMpCharacterData(last);
+            return character.Version >= 1 && character.ModelHash == (uint)GetEntityModel(Game.PlayerPed.Handle) ? last : null;
+        }
+
+        /// <summary>
+        /// Load Outfit Code: a new character wearing the code, as loading a code in the editor once made: a
+        /// copy of the character you're playing (face, hair, tattoos, category) with the code's
+        /// clothes (ClothingSaves.CharacterWithOutfit), saved without overwriting one, and you're put
+        /// straight into it to edit like any character.
+        /// </summary>
+        private async Task LoadOutfitCodeAsCharacter()
+        {
+            var baseKey = CodeBaseCharacter();
+            if (baseKey == null)
+            {
+                Notify.Error("Spawn one of your characters from Saved Characters first: the new character is a copy of it (face, hair and tattoos) wearing the code.");
+                return;
+            }
+            // The dialog refuses a name another saved character has before it fetches anything.
+            var taken = KvpKeys("mp_ped_").Select(CharacterWardrobe.CharacterName).ToList();
+            var reply = LuaAnswer(await RequestOutfitCode(new JArray(taken).ToString(Formatting.None)));
+            if (reply == null)
+            {
+                Notify.Error("The outfit code couldn't be loaded. Try again in a moment.");
+                return;
+            }
+            if ((bool?)reply["ok"] != true)
+            {
+                // No message: the dialog was closed.
+                if (!string.IsNullOrEmpty((string)reply["message"]))
+                {
+                    Notify.Error((string)reply["message"]);
+                }
+                return;
+            }
+            var id = (long?)reply["id"] ?? 0;
+            var name = CharacterWardrobe.CleanName((string)reply["name"], out var error);
+            if (name == null)
+            {
+                Notify.Error(error);
+                return;
+            }
+            var newKey = "mp_ped_" + name;
+            if (!string.IsNullOrEmpty(GetResourceKvpString(newKey)))
+            {
+                Notify.Error($"You already have a character called {name}.");
+                return;
+            }
+            var baseJson = GetResourceKvpString(baseKey);
+            var baseModel = StorageManager.GetSavedMpCharacterData(baseKey).ModelHash;
+            // Damaged codes and codes for the other body type are refused here, with the reason.
+            var outfit = ClothingService.OutfitFromCode((string)reply["code"], (long?)reply["created"] ?? 0, baseModel, out error);
+            if (outfit == null)
+            {
+                Notify.Error(error);
+                return;
+            }
+            var json = ClothingSaves.CharacterWithOutfit(baseJson, newKey, outfit);
+            if (json == null)
+            {
+                Notify.Error("The new character couldn't be made from the character you're playing.");
+                return;
+            }
+            SetResourceKvp(newKey, json);
+            if (GetResourceKvpString(newKey) != json)
+            {
+                Notify.Error("The new character couldn't be saved.");
+                return;
+            }
+            UpdateSavedPedsMenu();
+            await SpawnThisCharacter(newKey, true);
+            Notify.Success($"Outfit code #{id} is now a new character, {name}, and you're playing it. Edit it like any character in Saved Characters.");
+        }
+
+        /// <summary>
+        /// Makes an outfit code from an outfit (Share on an outfit) or from what you're wearing (Share
+        /// What I'm Wearing), and copies its number through the copy box.
+        /// </summary>
+        private async Task ShareOutfit(ClothingSave save, string what, bool wearing)
+        {
+            if (save == null)
+            {
+                Notify.Error("This outfit can't be read.");
+                return;
+            }
+            var code = ClothingSaves.BuildCode(save, ClothingService.Layouts, out var unshareable);
+            if (code == null)
+            {
+                var pieces = string.Join(", ", unshareable.Select(s => s.DisplayName));
+                Notify.Error(wearing
+                    ? $"These pieces you're wearing can't be put in a code: {pieces}."
+                    : $"These pieces of {what} can't be put in a code yet: {pieces}. Wear it, choose Update, then Share again.");
+                return;
+            }
+            var reply = LuaAnswer(await ShareOutfitCode(code.ToString(Formatting.None)));
+            if (reply == null)
+            {
+                Notify.Error("The outfit code couldn't be made. Try again in a moment.");
+                return;
+            }
+            if ((bool?)reply["ok"] != true)
+            {
+                Notify.Error((string)reply["message"] ?? "The outfit code couldn't be made. Try again in a moment.");
+                return;
+            }
+            // the number goes on the clipboard through the copy box (Enter or Copy); the
+            // notification names it either way
+            var id = (long?)reply["id"];
+            var copied = await CopyToClipboard($"{id}", $"Outfit code #{id}");
+            Notify.Success($"Outfit code #{id} for {what} is {(copied ? "copied" : "ready")}. Anyone with a {BodyName(save.Model)} character can load it with Load Outfit Code, in MP Ped Customization.");
         }
 
         /// <summary>
@@ -2409,7 +2570,7 @@ namespace vMenuClient.menus
             // makeup styles, kept in their own KVPs (CharacterWardrobe.cs).
             var characterOutfitsMenu = new Menu("vMenu", "Outfits");
             var characterOutfits = new MenuItem("Outfits", OutfitCodesEnabled
-                ? "This character's outfits, and the ones all your characters of its body type share: change clothes, save what you're wearing, and load or share outfit codes. Wearing one spawns this character first if you're someone else."
+                ? "This character's outfits, and the ones all your characters of its body type share: change clothes, save what you're wearing, and share them as outfit codes. Wearing one spawns this character first if you're someone else."
                 : "This character's outfits, and the ones all your characters of its body type share: change clothes and save what you're wearing. Wearing one spawns this character first if you're someone else.")
             {
                 Label = "→→→"
@@ -3269,8 +3430,8 @@ namespace vMenuClient.menus
         /// playing, and Outfits on each character's page). Clothes and props only. One list holds
         /// the character's own outfits (CharacterWardrobe.cs, vmenu_character_outfit_*) and the ones
         /// every character of its body type shares (vmenu_outfit_*), both in the Saved Outfits format.
-        /// Outfit codes load into either, and are made from any outfit or from what you're wearing
-        /// (client/outfitCodes.lua does the server side). Wearing one spawns the character first if
+        /// Share makes an outfit code from any of them (ShareOutfit); loading a code and sharing what
+        /// you wear are on the MP Ped Customization page. Wearing one spawns the character first if
         /// you're someone else, and also updates the character being worn, so Update Character
         /// Clothing keeps it. <paramref name="characterFor"/> says whose page it is each time it
         /// opens: a saved character's key, or null for only the shared outfits of the body you have.
@@ -3279,8 +3440,6 @@ namespace vMenuClient.menus
         {
             const CharacterWardrobe.Kind kind = CharacterWardrobe.Kind.Outfit;
             var saveCurrent = new MenuListItem("Save Current Outfit", new List<string> { "" }, 0, "");
-            var loadCode = new MenuListItem("Load Outfit Code", new List<string> { "" }, 0, "");
-            var shareCurrent = new MenuItem("Share What I'm Wearing", "Makes an outfit code for the clothes and props you have on now and copies it. Anyone with a character of this body type can load it.");
 
             // Whose page this is (set each time it opens) and that character's body.
             string forKey = null;
@@ -3321,23 +3480,17 @@ namespace vMenuClient.menus
                 ? new List<string> { "Wear", "Update", "Share", "Rename", "Delete" }
                 : new List<string> { "Wear", "Update", "Rename", "Delete" };
 
-            // Save Current Outfit and Load Outfit Code choose who an outfit is for, with left and
-            // right: the page's character (first), or every character of its body type. Load Outfit
-            // Code can also make a new character wearing the code (NewCharacterScope), as the old Load
-            // Shared Outfit did; that needs a character to copy.
-            void SetScopes(MenuListItem item, string what, bool newCharacter = false)
+            // Save Current Outfit chooses who an outfit is for, with left and right: the page's
+            // character (first), or every character of its body type.
+            void SetScopes(MenuListItem item, string what)
             {
-                var scopes = forKey == null ? new[] { (string)null }
-                    : newCharacter ? new[] { forKey, null, NewCharacterScope }
-                    : new[] { forKey, null };
-                item.ListItems = scopes.Select(k => k == null ? Everyone() : k == NewCharacterScope ? "New Character" : Who(k)).ToList();
+                var scopes = forKey == null ? new[] { (string)null } : new[] { forKey, null };
+                item.ListItems = scopes.Select(k => k == null ? Everyone() : Who(k)).ToList();
                 item.ItemData = scopes;
                 item.ListIndex = Math.Min(item.ListIndex, scopes.Length - 1);
                 item.Description = forKey == null
                     ? $"{what} Every {Body(forModel)} character you have can wear it."
-                    : newCharacter
-                        ? $"{what} Choose who it's for, only {Who(forKey)} or all your {Body(forModel)} characters, or New Character: a copy of {Who(forKey)} wearing it, saved in Saved Characters and put on straight away. Then press Enter."
-                        : $"{what} Choose who it's for, only {Who(forKey)} or all your {Body(forModel)} characters, then press Enter.";
+                    : $"{what} Choose who it's for, only {Who(forKey)} or all your {Body(forModel)} characters, then press Enter.";
             }
 
             void Rebuild()
@@ -3369,12 +3522,6 @@ namespace vMenuClient.menus
 
                 SetScopes(saveCurrent, "Saves the clothes and props you're wearing under a name.");
                 outfitsMenu.AddMenuItem(saveCurrent);
-                if (OutfitCodesEnabled)
-                {
-                    SetScopes(loadCode, "Loads an outfit code someone gave you and saves it as an outfit.", newCharacter: true);
-                    outfitsMenu.AddMenuItem(loadCode);
-                    outfitsMenu.AddMenuItem(shareCurrent);
-                }
 
                 void Section(string characterKey, string title, string description)
                 {
@@ -3446,18 +3593,6 @@ namespace vMenuClient.menus
                 return false;
             }
 
-            static JObject Answer(string json)
-            {
-                try
-                {
-                    return string.IsNullOrEmpty(json) ? null : JObject.Parse(json);
-                }
-                catch (JsonException)
-                {
-                    return null;
-                }
-            }
-
             // Puts an outfit on, as this page's character: spawns it first if you're someone else.
             async Task<bool> Wear(string json, string name)
             {
@@ -3500,187 +3635,18 @@ namespace vMenuClient.menus
                 Rebuild();
             }
 
-            async Task LoadCode(string characterKey)
-            {
-                if (Full(characterKey))
-                {
-                    return;
-                }
-                // The dialog refuses names already used here before it fetches anything.
-                var reply = Answer(await RequestOutfitCode(new JArray(Names(characterKey)).ToString(Formatting.None)));
-                if (reply == null)
-                {
-                    Notify.Error("The outfit code couldn't be loaded. Try again in a moment.");
-                    return;
-                }
-                if ((bool?)reply["ok"] != true)
-                {
-                    // No message: the dialog was closed.
-                    if (!string.IsNullOrEmpty((string)reply["message"]))
-                    {
-                        Notify.Error((string)reply["message"]);
-                    }
-                    return;
-                }
-                var id = (long?)reply["id"] ?? 0;
-                var name = CharacterWardrobe.CleanName((string)reply["name"], out var error);
-                if (name == null)
-                {
-                    Notify.Error(error);
-                    return;
-                }
-                // Damaged codes and codes for the other body type are refused here, with the reason.
-                var outfit = ClothingService.OutfitFromCode((string)reply["code"], (long?)reply["created"] ?? 0, forModel, out error);
-                if (outfit == null)
-                {
-                    Notify.Error(error);
-                    return;
-                }
-                var entry = new OutfitEntry { CharacterKey = characterKey, Name = name };
-                var json = outfit.ToJson();
-                if (Taken(entry) || !Store(entry, json))
-                {
-                    return;
-                }
-                Rebuild();
-                if ((bool?)reply["wear"] == true && await Wear(json, name))
-                {
-                    Notify.Success($"Outfit code #{id} saved as {name} {For(characterKey)}. You're wearing it now.");
-                }
-                else
-                {
-                    Notify.Success($"Outfit code #{id} saved as {name} {For(characterKey)}.");
-                }
-            }
-
             // Load Outfit Code > New Character: a copy of this page's character wearing the code,
             // saved in Saved Characters, and you're put straight into it to edit like any character.
-            async Task LoadCodeAsCharacter()
-            {
-                var baseKey = forKey;
-                if (baseKey == null || string.IsNullOrEmpty(GetResourceKvpString(baseKey)))
-                {
-                    Notify.Error("This character couldn't be loaded.");
-                    return;
-                }
-                // The dialog refuses a name another saved character has before it fetches anything.
-                var taken = KvpKeys("mp_ped_").Select(CharacterWardrobe.CharacterName).ToList();
-                var reply = Answer(await RequestOutfitCode(new JArray(taken).ToString(Formatting.None), forCharacter: true));
-                if (reply == null)
-                {
-                    Notify.Error("The outfit code couldn't be loaded. Try again in a moment.");
-                    return;
-                }
-                if ((bool?)reply["ok"] != true)
-                {
-                    if (!string.IsNullOrEmpty((string)reply["message"]))
-                    {
-                        Notify.Error((string)reply["message"]);
-                    }
-                    return;
-                }
-                var id = (long?)reply["id"] ?? 0;
-                var name = CharacterWardrobe.CleanName((string)reply["name"], out var error);
-                if (name == null)
-                {
-                    Notify.Error(error);
-                    return;
-                }
-                var newKey = "mp_ped_" + name;
-                if (!string.IsNullOrEmpty(GetResourceKvpString(newKey)))
-                {
-                    Notify.Error($"You already have a character called {name}.");
-                    return;
-                }
-                // Damaged codes and codes for the other body type are refused here, with the reason.
-                var outfit = ClothingService.OutfitFromCode((string)reply["code"], (long?)reply["created"] ?? 0, forModel, out error);
-                if (outfit == null)
-                {
-                    Notify.Error(error);
-                    return;
-                }
-                var json = ClothingSaves.CharacterWithOutfit(GetResourceKvpString(baseKey), newKey, outfit);
-                if (json == null)
-                {
-                    Notify.Error("The new character couldn't be made from this character.");
-                    return;
-                }
-                SetResourceKvp(newKey, json);
-                if (GetResourceKvpString(newKey) != json)
-                {
-                    Notify.Error("The new character couldn't be saved.");
-                    return;
-                }
-                UpdateSavedPedsMenu();
-                await SpawnThisCharacter(newKey, true);
-                Rebuild();
-                Notify.Success($"Outfit code #{id} saved as a new character, {name}, and you're playing it now. Edit Saved Character on its page changes its hair or clothes.");
-            }
-
-            async Task Share(ClothingSave save, string what, bool wearing)
-            {
-                if (save == null)
-                {
-                    Notify.Error("This outfit can't be read.");
-                    return;
-                }
-                var code = ClothingSaves.BuildCode(save, ClothingService.Layouts, out var unshareable);
-                if (code == null)
-                {
-                    var pieces = string.Join(", ", unshareable.Select(s => s.DisplayName));
-                    Notify.Error(wearing
-                        ? $"These pieces you're wearing can't be put in a code: {pieces}."
-                        : $"These pieces of {what} can't be put in a code yet: {pieces}. Wear it, choose Update, then Share again.");
-                    return;
-                }
-                var reply = Answer(await ShareOutfitCode(code.ToString(Formatting.None)));
-                if (reply == null)
-                {
-                    Notify.Error("The outfit code couldn't be made. Try again in a moment.");
-                    return;
-                }
-                if ((bool?)reply["ok"] != true)
-                {
-                    Notify.Error((string)reply["message"] ?? "The outfit code couldn't be made. Try again in a moment.");
-                    return;
-                }
-                // the number goes on the clipboard through the copy box (Enter or Copy); the
-                // notification names it either way
-                var id = (long?)reply["id"];
-                var copied = await CopyToClipboard($"{id}", $"Outfit code #{id}");
-                Notify.Success($"Outfit code #{id} for {what} is {(copied ? "copied" : "ready")}. Anyone with a {Body(save.Model)} character can load it with Load Outfit Code, in their outfits at the top of Saved Characters.");
-            }
-
             outfitsMenu.OnMenuOpen += (m) => Rebuild();
-
-            outfitsMenu.OnItemSelect += async (sender, item, index) =>
-            {
-                if (item == shareCurrent && IsCurrentPedMpFreemode())
-                {
-                    await Share(ClothingSaves.Read(ClothingSaves.Kind.Outfit, CaptureCurrentOutfit().ToJson()), "what you're wearing", true);
-                }
-            };
 
             outfitsMenu.OnListItemSelect += async (sender, item, listIndex, itemIndex) =>
             {
-                if (item == saveCurrent || item == loadCode)
+                if (item == saveCurrent)
                 {
                     var scopes = item.ItemData as string[];
-                    if (scopes == null || listIndex < 0 || listIndex >= scopes.Length)
-                    {
-                        return;
-                    }
-                    if (item == saveCurrent)
+                    if (scopes != null && listIndex >= 0 && listIndex < scopes.Length)
                     {
                         await SaveCurrent(scopes[listIndex]);
-                    }
-                    else if (scopes[listIndex] == NewCharacterScope)
-                    {
-                        await LoadCodeAsCharacter();
-                    }
-                    else
-                    {
-                        await LoadCode(scopes[listIndex]);
                     }
                     return;
                 }
@@ -3716,7 +3682,7 @@ namespace vMenuClient.menus
                         break;
 
                     case "Share":
-                        await Share(ClothingSaves.Read(ClothingSaves.Kind.Outfit, json), name, false);
+                        await ShareOutfit(ClothingSaves.Read(ClothingSaves.Kind.Outfit, json), name, false);
                         break;
 
                     case "Rename":
@@ -4126,7 +4092,7 @@ namespace vMenuClient.menus
             }
             var playing = PlayingCharacterKey();
             var name = CharacterWardrobe.CharacterName(playing);
-            var codes = OutfitCodesEnabled ? ", and load or share outfit codes" : "";
+            var codes = OutfitCodesEnabled ? ", and share them as outfit codes" : "";
             playingOutfitsRow.Text = playing == null ? "Outfits" : $"{name}'s Outfits";
             playingOutfitsRow.Description = playing == null
                 ? $"The outfits all your characters of this body type share: change clothes, save what you're wearing{codes}. Spawn a saved character to see its own outfits here too."
